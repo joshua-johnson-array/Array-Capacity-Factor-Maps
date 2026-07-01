@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Solar Site Capacity Factor Map — Array vs Competitor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.css" />
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/d3/7.9.0/d3.min.js"></script>
+<style>
+:root{
+  --bg: #0b1220;
+  --panel: #121c30;
+  --panel2: #18253d;
+  --border: #25344f;
+  --text: #e7edf6;
+  --muted: #93a3bd;
+  --accent: #ff8a3d;
+  --accent2: #3da5ff;
+  --good: #2bb673;
+  --warn: #e0b400;
+  --bad: #e0473f;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin:0; padding:0; height:100%; background:var(--bg); color:var(--text); font-family:var(--sans); }
+#app { display:grid; grid-template-columns: 1fr 320px; grid-template-rows: auto 1fr; height:100vh; }
+
+header {
+  grid-column: 1 / 3;
+  display:flex; align-items:center; justify-content:space-between;
+  padding: 14px 22px;
+  background: linear-gradient(180deg, var(--panel), var(--bg));
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap; gap: 10px;
+}
+header h1 { font-size: 16px; margin:0; font-weight: 700; letter-spacing: 0.2px; }
+header .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+header .title-block { display:flex; flex-direction:column; }
+
+.controls {
+  display:flex; align-items:center; gap: 10px; flex-wrap: wrap;
+}
+.year-tabs {
+  display:flex; gap:4px; background: var(--panel2); padding:4px; border-radius:10px;
+  border:1px solid var(--border); flex-wrap: wrap; max-width: 620px;
+}
+.year-tabs button {
+  background: transparent; border:none; color: var(--muted); font-family: var(--mono);
+  font-size: 11.5px; padding:6px 9px; border-radius:7px; cursor:pointer; transition: all .15s ease;
+}
+.year-tabs button:hover { color: var(--text); }
+.year-tabs button.active { background: var(--accent); color: #1a1004; font-weight:700; }
+
+.legend-toggle { display:flex; gap:8px; align-items:center; font-size:12px; color: var(--muted);}
+.legend-toggle label { display:flex; align-items:center; gap:6px; cursor:pointer; user-select:none; }
+.legend-toggle input { accent-color: var(--accent); }
+
+#map { width:100%; height:100%; background: #0b1220; }
+
+aside {
+  background: var(--panel);
+  border-left: 1px solid var(--border);
+  overflow-y: auto;
+  padding: 16px;
+  display:flex; flex-direction:column; gap:16px;
+}
+.panel-card {
+  background: var(--panel2);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px 14px 16px;
+}
+.panel-card h2 {
+  font-size: 11px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted);
+  margin: 0 0 12px 0; font-weight: 700;
+}
+.stat-row {
+  display:grid; grid-template-columns: 1fr 70px 70px; align-items:center;
+  font-size: 12.5px; padding: 5px 0; border-bottom: 1px dashed var(--border);
+}
+.stat-row:last-child { border-bottom:none; }
+.stat-row .label { color: var(--muted); }
+.stat-row .val { font-family: var(--mono); text-align:right; font-weight:600; }
+.stat-row .val.array { color: var(--accent); }
+.stat-row .val.comp { color: var(--accent2); }
+.col-heads { display:grid; grid-template-columns: 1fr 70px 70px; font-size:10px; color:var(--muted); padding-bottom:4px; }
+.col-heads span:nth-child(2), .col-heads span:nth-child(3) { text-align:right; }
+
+.legend-scale { display:flex; flex-direction:column; gap:6px; margin-top: 6px;}
+.legend-gradient {
+  height: 12px; border-radius: 6px;
+  background: linear-gradient(90deg, #3a1d6e 0%, #c0392b 25%, #e67e22 45%, #f1c40f 65%, #7fd13b 85%, #1abc54 100%);
+}
+.legend-labels { display:flex; justify-content:space-between; font-size:10px; color:var(--muted); font-family: var(--mono); }
+
+.shape-legend { display:flex; flex-direction:column; gap:8px; font-size:12px; }
+.shape-row { display:flex; align-items:center; gap:10px; color: var(--text); }
+.shape-row .swatch { width:16px; height:16px; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
+
+#siteCount { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+
+.leaflet-popup-content-wrapper { background: var(--panel2); color: var(--text); border-radius: 10px; border: 1px solid var(--border); }
+.leaflet-popup-tip { background: var(--panel2); }
+.leaflet-popup-content { font-family: var(--sans); font-size: 12.5px; margin: 12px 14px; min-width: 200px; }
+.popup-title { font-weight: 700; font-size: 13.5px; margin-bottom: 2px; }
+.popup-sub { color: var(--muted); font-size: 11px; margin-bottom: 8px; }
+.popup-row { display:flex; justify-content:space-between; padding: 2px 0; }
+.popup-row .k { color: var(--muted); }
+.popup-row .v { font-family: var(--mono); font-weight: 600; }
+.popup-badge { display:inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight:700; margin-bottom:6px; }
+.popup-badge.array { background: rgba(255,138,61,0.18); color: var(--accent); }
+.popup-badge.comp { background: rgba(61,165,255,0.18); color: var(--accent2); }
+
+.no-data-note { font-size: 11px; color: var(--muted); margin-top: 8px; line-height:1.5; }
+
+::-webkit-scrollbar { width: 8px; }
+::-webkit-scrollbar-thumb { background: var(--border); border-radius: 8px; }
+
+@media (max-width: 880px) {
+  #app { grid-template-columns: 1fr; grid-template-rows: auto 60vh 1fr; }
+  aside { border-left:none; border-top: 1px solid var(--border); }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <div class="title-block">
+      <h1>Array Technologies vs. Competitor Tracker Sites — Capacity Factor Map</h1>
+      <div class="sub" id="headerSub">Loading dataset…</div>
+    </div>
+    <div class="controls">
+      <div class="legend-toggle">
+        <label><input type="checkbox" id="toggleArray" checked> Array sites</label>
+        <label><input type="checkbox" id="toggleComp" checked> Competitor sites</label>
+      </div>
+      <div class="year-tabs" id="yearTabs"></div>
+    </div>
+  </header>
+  <div id="map"></div>
+  <aside>
+    <div class="panel-card">
+      <h2 id="statsTitle">Capacity Factor — All Years Average</h2>
+      <div class="col-heads"><span>Metric</span><span>Array</span><span>Competitor</span></div>
+      <div id="statsBody"></div>
+      <div class="no-data-note">Average and median computed only from sites with a reported capacity factor for the selected year(s). Site counts shown reflect that filter, not total plotted markers.</div>
+    </div>
+    <div class="panel-card">
+      <h2>Capacity Factor Scale</h2>
+      <div class="legend-scale">
+        <div class="legend-gradient"></div>
+        <div class="legend-labels"><span>Low</span><span>Mid</span><span>High</span></div>
+      </div>
+      <div class="no-data-note" id="scaleRange">Range auto-scales to the selected year's data.</div>
+    </div>
+    <div class="panel-card">
+      <h2>Marker Shape Key</h2>
+      <div class="shape-legend">
+        <div class="shape-row">
+          <span class="swatch"><svg width="16" height="16"><circle cx="8" cy="8" r="6" fill="#7fd13b" stroke="#fff" stroke-width="2"/></svg></span>
+          Array Technology tracking site (circle)
+        </div>
+        <div class="shape-row">
+          <span class="swatch"><svg width="16" height="16"><rect x="2" y="2" width="12" height="12" fill="#7fd13b" stroke="#fff" stroke-width="2"/></svg></span>
+          Competitor site (square)
+        </div>
+      </div>
+      <div class="no-data-note">Fill color encodes capacity factor for the selected year. Sites without reported data for that year are hidden — use the AVG tab to see all sites.</div>
+    </div>
+    <div class="panel-card">
+      <h2 id="siteCountTitle">Sites Plotted</h2>
+      <div id="siteCount"></div>
+    </div>
+  </aside>
+</div>
+
+<script>
+// Load data from sites.json then initialise the map
+fetch('sites.json')
+  .then(r => {
+    if (!r.ok) throw new Error('Could not load sites.json — make sure you are running the local server (python serve.py)');
+    return r.json();
+  })
+  .then(SITE_DATA => {
+
+        const YEARS = SITE_DATA.years;
+    const SITES = SITE_DATA.sites;
+    
+    let currentYear = 'avg'; // 'avg' or a year string
+    let showArray = true;
+    let showComp = true;
+    let markers = [];
+    
+    const map = L.map('map', { worldCopyJump: false, zoomControl: true }).setView([39.5, -98.5], 4);
+    
+    // Dark base tile
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_nolabels/{z}/{x}/{y}{r}.png', {
+      attribution: '&copy; OpenStreetMap &copy; CARTO',
+      subdomains: 'abcd',
+      maxZoom: 19
+    }).addTo(map);
+    
+    // US states GeoJSON overlay
+    fetch('https://raw.githubusercontent.com/PublicaMundi/MappingAPI/master/data/geojson/us-states.json')
+      .then(r => r.json())
+      .then(geojson => {
+        L.geoJSON(geojson, {
+          style: {
+            color: '#4a6a9c',
+            weight: 1.2,
+            fillColor: '#1a2d4a',
+            fillOpacity: 0.35,
+            dashArray: null
+          }
+        }).addTo(map);
+      })
+      .catch(() => {
+        // silently ignore if offline — tiles still show
+      });
+    
+    // City/road labels layer on top of data (pane above markers)
+    map.createPane('labelsPane');
+    map.getPane('labelsPane').style.zIndex = 650;
+    map.getPane('labelsPane').style.pointerEvents = 'none';
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_only_labels/{z}/{x}/{y}{r}.png', {
+      subdomains: 'abcd',
+      pane: 'labelsPane',
+      maxZoom: 19
+    }).addTo(map);
+    
+    // ---- Color scale (low -> high capacity factor) ----
+    const COLOR_STOPS = [
+      [0.00, [58, 29, 110]],   // deep purple
+      [0.25, [192, 57, 43]],   // red
+      [0.45, [230, 126, 34]],  // orange
+      [0.65, [241, 196, 15]],  // yellow
+      [0.85, [127, 209, 59]],  // light green
+      [1.00, [26, 188, 84]]    // green
+    ];
+    function lerp(a, b, t) { return a + (b - a) * t; }
+    function colorForRatio(t) {
+      t = Math.max(0, Math.min(1, t));
+      for (let i = 0; i < COLOR_STOPS.length - 1; i++) {
+        const [t0, c0] = COLOR_STOPS[i];
+        const [t1, c1] = COLOR_STOPS[i + 1];
+        if (t >= t0 && t <= t1) {
+          const local = (t - t0) / (t1 - t0 || 1);
+          const r = Math.round(lerp(c0[0], c1[0], local));
+          const g = Math.round(lerp(c0[1], c1[1], local));
+          const b = Math.round(lerp(c0[2], c1[2], local));
+          return `rgb(${r},${g},${b})`;
+        }
+      }
+      return 'rgb(150,150,150)';
+    }
+    
+    function cfForSite(site, year) {
+      if (year === 'avg') return site.cfAvg;
+      const v = site.cf[year];
+      return (v === undefined) ? null : v;
+    }
+    
+    // ---- Year tabs ----
+    const yearTabs = document.getElementById('yearTabs');
+    function makeTab(label, key) {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.dataset.key = key;
+      b.addEventListener('click', () => setYear(key));
+      yearTabs.appendChild(b);
+      return b;
+    }
+    makeTab('AVG', 'avg');
+    YEARS.forEach(y => makeTab(String(y), String(y)));
+    
+    function refreshTabActive() {
+      [...yearTabs.children].forEach(b => {
+        b.classList.toggle('active', b.dataset.key === currentYear);
+      });
+    }
+    
+    function squareIcon(fillColor, size) {
+      return L.divIcon({
+        className: '',
+        html: `<div style="width:${size}px;height:${size}px;background:${fillColor};border:1.5px solid #ffffffcc;box-shadow:0 0 3px rgba(0,0,0,0.6);"></div>`,
+        iconSize: [size, size],
+        iconAnchor: [size / 2, size / 2]
+      });
+    }
+    
+    function radiusForMw(mw) {
+      if (!mw || mw <= 0) return 5;
+      return Math.max(4, Math.min(16, 4 + Math.sqrt(mw) * 0.9));
+    }
+    
+    function baseStyle(site, color) {
+      return {
+        radius: radiusForMw(site.mwdc),
+        fillColor: color,
+        color: '#ffffffcc',
+        weight: 1.5,
+        fillOpacity: 0.9
+      };
+    }
+    
+    function popupHtml(site, year) {
+      const cfVal = cfForSite(site, year);
+      const cfText = (cfVal === null || cfVal === undefined) ? 'No data' : (cfVal * 100).toFixed(1) + '%';
+      const badge = site.group === 'array'
+        ? `<span class="popup-badge array">Array tracking site</span>`
+        : `<span class="popup-badge comp">Competitor site</span>`;
+      const matchLine = site.matchName ? `<div class="popup-sub">Array record: ${site.matchName}</div>` : '';
+      const yearLabel = year === 'avg' ? 'Avg CF (all years)' : `CF — ${year}`;
+      return `
+        <div class="popup-title">${site.name}</div>
+        ${matchLine}
+        ${badge}
+        <div class="popup-row"><span class="k">${yearLabel}</span><span class="v">${cfText}</span></div>
+        <div class="popup-row"><span class="k">Capacity</span><span class="v">${site.mwdc != null ? site.mwdc + ' MW-DC' : '—'}</span></div>
+        <div class="popup-row"><span class="k">State</span><span class="v">${site.state || '—'}</span></div>
+      `;
+    }
+    
+    function rebuildLayer() {
+      markers.forEach(m => map.removeLayer(m.layer));
+      markers = [];
+    
+      // compute min/max CF for currently visible year across visible groups for color scaling
+      let vals = [];
+      SITES.forEach(site => {
+        if (site.group === 'array' && !showArray) return;
+        if (site.group === 'competitor' && !showComp) return;
+        const v = cfForSite(site, currentYear);
+        if (v !== null && v !== undefined) vals.push(v);
+      });
+      let lo = 0.10, hi = 0.32;
+      if (vals.length) {
+        lo = Math.min(...vals);
+        hi = Math.max(...vals);
+        if (hi - lo < 0.02) { lo -= 0.02; hi += 0.02; }
+      }
+      document.getElementById('scaleRange').textContent =
+        `Range auto-scales to the selected year's data: ${(lo * 100).toFixed(1)}% (low) to ${(hi * 100).toFixed(1)}% (high). Sites without data for this year are hidden.`;
+    
+      SITES.forEach(site => {
+        if (site.lat == null || site.lon == null) return;
+        if (site.group === 'array' && !showArray) return;
+        if (site.group === 'competitor' && !showComp) return;
+    
+        const cfVal = cfForSite(site, currentYear);
+    
+        // Hide sites with no data for this specific year (on avg tab, use cfAvg which may still be null)
+        if (cfVal === null || cfVal === undefined) return;
+    
+        const ratio = (cfVal - lo) / (hi - lo || 1);
+        const color = colorForRatio(ratio);
+    
+        let layer;
+        if (site.group === 'array') {
+          layer = L.circleMarker([site.lat, site.lon], baseStyle(site, color));
+        } else {
+          const size = Math.round(radiusForMw(site.mwdc) * 1.6);
+          layer = L.marker([site.lat, site.lon], { icon: squareIcon(color, size) });
+        }
+        layer.bindPopup(popupHtml(site, currentYear));
+        layer.addTo(map);
+        markers.push({ layer, site });
+      });
+    
+      updateSiteCount();
+    }
+    
+    function updateSiteCount() {
+      const arrayCount = markers.filter(m => m.site.group === 'array').length;
+      const compCount = markers.filter(m => m.site.group === 'competitor').length;
+      document.getElementById('siteCount').innerHTML = `
+        <div class="stat-row"><span class="label">Array sites plotted</span><span class="val array">${arrayCount}</span><span></span></div>
+        <div class="stat-row"><span class="label">Competitor sites plotted</span><span class="val comp">${compCount}</span><span></span></div>
+      `;
+    }
+    
+    function mean(arr) { return arr.reduce((a, b) => a + b, 0) / arr.length; }
+    function median(arr) {
+      const s = [...arr].sort((a, b) => a - b);
+      const mid = Math.floor(s.length / 2);
+      return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+    }
+    function fmtPct(v) { return v === null ? '—' : (v * 100).toFixed(1) + '%'; }
+    
+    function updateStats() {
+      const arrCfs = [], compCfs = [];
+      SITES.forEach(site => {
+        const v = cfForSite(site, currentYear);
+        if (v === null || v === undefined) return;
+        if (site.group === 'array') arrCfs.push(v);
+        else compCfs.push(v);
+      });
+    
+      const title = currentYear === 'avg' ? 'Capacity Factor — All-Years Average' : `Capacity Factor — ${currentYear}`;
+      document.getElementById('statsTitle').textContent = title;
+    
+      const aMean = arrCfs.length ? mean(arrCfs) : null;
+      const cMean = compCfs.length ? mean(compCfs) : null;
+      const aMed = arrCfs.length ? median(arrCfs) : null;
+      const cMed = compCfs.length ? median(compCfs) : null;
+      const diff = (aMean !== null && cMean !== null) ? aMean - cMean : null;
+    
+      document.getElementById('statsBody').innerHTML = `
+        <div class="stat-row"><span class="label">Mean CF</span><span class="val array">${fmtPct(aMean)}</span><span class="val comp">${fmtPct(cMean)}</span></div>
+        <div class="stat-row"><span class="label">Median CF</span><span class="val array">${fmtPct(aMed)}</span><span class="val comp">${fmtPct(cMed)}</span></div>
+        <div class="stat-row"><span class="label">Sites w/ data</span><span class="val array">${arrCfs.length}</span><span class="val comp">${compCfs.length}</span></div>
+        <div class="stat-row"><span class="label">Array − Competitor (mean)</span><span class="val" style="color:${diff === null ? 'var(--muted)' : (diff >= 0 ? 'var(--good)' : 'var(--bad)')}">${diff === null ? '—' : (diff >= 0 ? '+' : '') + (diff * 100).toFixed(1) + 'pp'}</span><span></span></div>
+      `;
+    }
+    
+    function setYear(key) {
+      currentYear = key;
+      refreshTabActive();
+      rebuildLayer();
+      updateStats();
+    }
+    
+    document.getElementById('toggleArray').addEventListener('change', e => {
+      showArray = e.target.checked;
+      rebuildLayer();
+      updateStats();
+    });
+    document.getElementById('toggleComp').addEventListener('change', e => {
+      showComp = e.target.checked;
+      rebuildLayer();
+      updateStats();
+    });
+    
+    const totalArray = SITES.filter(s => s.group === 'array').length;
+    const totalComp = SITES.filter(s => s.group === 'competitor').length;
+    document.getElementById('headerSub').textContent =
+      `${totalArray} Array Technology tracking sites · ${totalComp} competitor sites · capacity factor data spans ${YEARS[0]}–${YEARS[YEARS.length - 1]}`;
+    
+    setYear('avg');
+    
+    
+  })
+  .catch(err => {
+    document.getElementById('headerSub').textContent = '⚠ ' + err.message;
+    document.getElementById('headerSub').style.color = '#e0473f';
+  });
+</script>
+</body>
+</html>
